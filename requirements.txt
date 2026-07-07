@@ -1,0 +1,4 @@
+# No third-party dependencies.
+# Uses only the Python standard library: tkinter (GUI) and time.
+# tkinter ships with most Python installations; on Debian/Ubuntu install it with:
+#   sudo apt-get install python3-tk
