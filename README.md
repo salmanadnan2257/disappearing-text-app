@@ -98,6 +98,13 @@ clear and start over immediately.
 - **Redrawing the ring without flicker**: `Canvas.delete("all")` followed by
   redrawing the track and arc every tick at 40ms is cheap enough on a canvas this
   small (64x64) that there's no visible flicker, so no double-buffering was needed.
+- **A leftover variable name broke the ring diagram's LaTeX build.** The ring
+  diagram in `docs/explainers/deep-dive.pdf` initially tried to draw the
+  background track with `\draw[ACCENT_DIM, ...]`, treating the Python constant
+  name `ACCENT_DIM` as if it were also a valid TikZ color, which it isn't (TikZ
+  never saw that identifier defined anywhere and the underscore isn't legal in
+  plain text mode either). `pdflatex` failed outright until the stray token was
+  dropped in favor of a plain `gray!40` for the track color.
 
 ## What I learned
 
