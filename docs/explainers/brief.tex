@@ -1,0 +1,205 @@
+% explainer-source-hash: 272e0e57989d79504aee88b3c68267e1d2eaba417395d0df73e6a36719a50c19
+% explainer-source-commit: 8e5fd47f7dd7c133583438b9e26404985a06b03f
+% explainer-generated: 2026-07-16
+% Regenerate with /explain-all (see WIRING.md). Do not edit this stamp by hand:
+% it is how the toolchain knows whether this document still matches the code.
+\documentclass[11pt,a4paper]{article}
+\input{preamble}
+
+\title{\vspace{-1.5cm}\textbf{Disappearing Text Writing App}\\[0.3cm]
+\large The Brief: what it is, how it works, and where it bites}
+\author{Portfolio explainer, built from the source in \file{main.py}}
+\date{}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\section*{The project in three lines}
+
+A 246-line Python desktop toy, one file, no dependencies. You type into a box; if you
+stop typing for a few seconds, the box deletes everything you wrote. A draining ring
+and a fading text color show the deadline coming, so the deletion is announced rather
+than sprung on you.
+
+It exists as a deliberate exercise in one thing: driving animation from a GUI event
+loop with timed callbacks, tied to live user input.
+
+\begin{keyidea}{The single idea to take away}
+A debounce (``do X only after N seconds of quiet'') is usually written as: cancel the
+pending timer on every keystroke, schedule a fresh one. That is bookkeeping on every
+keypress and a bug the first time a cancellation is missed.
+
+This program inverts it. Nothing is ever scheduled and nothing is ever cancelled. One
+loop runs at 25 Hz for the entire life of the app. A keystroke's only job is to write
+the current time into one variable. The loop subtracts that timestamp from the current
+time and derives everything on screen from the result. The timer is not an object; it
+is a subtraction.
+\end{keyidea}
+
+\section{Architecture}
+
+Four parts, and they meet at one variable.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.95\textwidth}{!}{
+\begin{tikzpicture}[node distance=12mm and 20mm]
+  \node[extbox] (user) {The person\\typing};
+  \node[box, right=of user] (key) {\code{\_on\_key}\\filters to printable keys};
+  \node[store, right=of key] (state) {\code{last\_activity}\\one timestamp};
+  \node[box, below=16mm of state] (tick) {\code{\_tick}, every 40 ms\\computes \code{fraction}\\and draws everything};
+  \node[extbox, below left=16mm and 8mm of tick] (ring) {the ring};
+  \node[extbox, below=16mm of tick] (text) {the text color,\\then the delete};
+  \node[extbox, below right=16mm and 8mm of tick] (status) {status word,\\char count};
+
+  \draw[flow] (user) -- (key);
+  \draw[flow] (key) -- node[lbl, above]{writes ``now''} (state);
+  \draw[flow] (state) -- node[lbl, right]{reads} (tick);
+  \draw[flow] (tick) -- (ring);
+  \draw[flow] (tick) -- (text);
+  \draw[flow] (tick) -- (status);
+  \draw[dflow] (tick.east) to[out=0, in=0, looseness=2.2] node[lbl, right]{reschedules\\itself} (tick.north east);
+\end{tikzpicture}}
+\caption{The key handler and the loop never call each other. They share exactly one
+timestamp, and because a GUI event loop is single-threaded, that sharing needs no lock.}
+\end{figure}
+
+Everything visible is a function of one number, computed once per tick:
+
+\begin{lstlisting}[language=Python]
+elapsed   = time.time() - self.last_activity
+remaining = self.timeout_seconds - elapsed
+fraction  = remaining / self.timeout_seconds   # 1.0 = just typed, 0.0 = out of time
+\end{lstlisting}
+
+The ring's sweep angle, the ring's color, the text's color and the status word all
+come from \code{fraction}. That is why they can never disagree with each other, or
+with the instant the text is actually destroyed: there is one clock and it is read
+once.
+
+\section{The three mechanisms}
+
+\subsection{The ring}
+A 64 by 64 \code{Canvas} redrawn from scratch every tick: a dim full-circle track,
+plus an arc with \code{start=90} (twelve o'clock) and \code{extent = -360 * fraction}
+(negative sweeps clockwise), in \code{style="arc"} so it stays a ring rather than
+closing into a pie wedge. Delete-and-redraw 25 times a second is crude, and at this
+size it is free and shows no flicker.
+
+\subsection{The fade}
+\code{lerp\_color} mixes two hex colors channel by channel. The text color is
+interpolated from \code{TEXT\_FG} toward \code{TEXT\_BG}, which is the text box's own
+background, so at the end of the countdown the words are drawn in exactly the color of
+the surface behind them: still present, perfectly invisible. Measured in a live run:
+the fade arrives at \code{\#1f2335}, byte-for-byte \code{TEXT\_BG}, roughly half a
+second before the delete actually fires.
+
+\subsection{The filter}
+tkinter's \code{<Key>} fires for every key, Shift and arrows included. The guard is
+\code{if not event.char or not event.char.isprintable()}. Two conditions because
+there are two cases: keys that produce no character at all (arrows, modifiers), and
+keys that produce an unprintable one (Backspace). Verified live: arrows and Backspace
+leave the countdown alone, letters restart it. Backspace still edits the text but
+buys no time, which is the point of a writing app that punishes stopping to edit.
+
+\section{States}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.92\textwidth}{!}{
+\begin{tikzpicture}[node distance=30mm]
+  \node[box] (idle) {\textbf{Idle}\\\code{last\_activity}\\is \code{None}};
+  \node[box, right=of idle] (typing) {\textbf{Typing...}\\\code{fraction >= 0.3}};
+  \node[box, right=of typing] (fading) {\textbf{Fading...}\\\code{fraction < 0.3}\\ring reddening};
+  \node[box, right=of fading] (cleared) {\textbf{Cleared}\\text destroyed};
+  \draw[flow] (idle) -- node[lbl, above]{printable\\key} (typing);
+  \draw[flow] (typing) -- node[lbl, above]{time\\passes} (fading);
+  \draw[flow] (fading) -- node[lbl, above]{\code{remaining}\\\code{<= 0}} (cleared);
+  \draw[flow] (cleared) to[out=250, in=290] node[lbl, below]{next tick sees \code{None} and treats it as Idle} (idle);
+  \draw[dflow] (fading) to[out=120, in=60] node[lbl, above]{any printable key} (typing);
+\end{tikzpicture}}
+\caption{``Cleared'' lasts exactly one tick. The Reset button jumps to Idle from
+anywhere.}
+\end{figure}
+
+\section{Verified, not assumed}
+
+The app was imported, constructed and driven against a real display rather than read
+and trusted. A full countdown at a 2-second timeout, sampled every 400 ms, produced:
+status ``Typing...'' through 1.2 s, ``Fading...'' from 1.6 s (exactly where
+\code{fraction} crosses the \code{0.3} threshold), text color reaching \code{TEXT\_BG}
+at 2.0 s, box empty and status ``Cleared'' by 2.4 s. The +/- clamps hold at 2 and 15
+under twenty and thirty presses. The color helpers round-trip correctly and clamp at
+both ends.
+
+\section{Honest findings}
+
+\begin{honest}{The minus button can delete your text instantly}
+\code{remaining} is recomputed from the live \code{timeout\_seconds} every tick, so
+lowering the timeout below the already-elapsed time makes it negative at once and the
+box empties on the next tick: no fade, no red ring, no warning. With the timeout at
+15 s and 8 s elapsed, dropping it to 5 s gives \code{remaining = -3}. In a writing
+app, ten button presses can silently destroy what you wrote. A one-line fix (re-stamp
+\code{last\_activity} when the timeout changes) is not implemented.
+\end{honest}
+
+\begin{honest}{The README's arithmetic is wrong}
+The README says twice that changing the fade duration mid-countdown ``rescales the
+remaining time proportionally''. It does not: \code{remaining = timeout\_seconds -
+elapsed}, so a press shifts it by exactly one second, an absolute offset. What moves
+non-proportionally is \code{fraction}, hence the ring. The code is the source of
+truth; the README needs the correction. It also frames the issue as ``the ring can
+jump slightly'', which understates the data loss above.
+\end{honest}
+
+\begin{honest}{Dead code and a tight window}
+\code{was\_cleared} is assigned in four places and read in none: deleting it would
+change nothing. Separately, the window is fixed at 640x520 and non-resizable, while
+its contents measure 517 pixels tall: a 3-pixel margin. It fits here, verified. On a
+platform where the named fonts (``Consolas'', ``Helvetica'', neither guaranteed to
+exist) substitute differently, an overflow would push the Reset and +/- row off a
+window the user is not allowed to resize.
+\end{honest}
+
+\begin{honest}{Smaller things worth owning}
+The blue-to-red ring blend goes through RGB space, so its measured midpoint
+(\code{\#b88cc2}) is a desaturated mauve rather than a clean transition. The loop
+never sleeps: it wakes 25 times a second and re-reads the whole text box even when
+idle forever. The caret never fades with the text. And the README's ``Challenges''
+list ends with a LaTeX bug from building this document's predecessor, which is a fact
+about the docs, not the app.
+\end{honest}
+
+\section{Glossary}
+
+\begin{description}[leftmargin=!, labelwidth=3.1cm, style=nextline, itemsep=3pt]
+  \item[Debounce] Acting only after an event has stopped repeating for a quiet
+    period. Here: clear the box after N seconds without typing.
+  \item[Event loop] The loop a GUI program sits in, waiting for keys, clicks and
+    timers, running a short callback for each. Single-threaded, which is why the
+    shared timestamp here is safe without a lock, and why a slow callback would
+    freeze the window.
+  \item[Callback] A function handed to the toolkit to be called later when something
+    happens. You never call it yourself.
+  \item[\code{after(ms, fn)}] tkinter's ``run this once, roughly this many
+    milliseconds from now''. Returns immediately; not a pause, not a thread. Calling
+    it from inside \code{\_tick} for \code{\_tick} is what makes the loop.
+  \item[Lerp] Linear interpolation: the value a fraction $t$ of the way from $a$ to
+    $b$, computed as $a + (b - a) \times t$. Applied per color channel, it is the
+    whole fade.
+  \item[Hex color] \code{\#RRGGBB}, three base-16 pairs giving red, green and blue
+    from \code{00} to \code{ff}.
+  \item[Widget] One piece of a GUI: a label, a button, a text box, a canvas. They
+    nest, and a geometry manager (here \code{pack}) positions them.
+  \item[Canvas] A widget that is just a surface to draw shapes on, with no behaviour
+    of its own. The ring is drawn by hand onto one.
+  \item[\code{"1.0"} / \code{"end-1c"}] tkinter Text positions are
+    \code{"line.column"} strings, not integers. Lines count from 1. \code{"end-1c"}
+    steps back over the invisible trailing newline the widget always keeps, which is
+    why the character count is not permanently one too high.
+  \item[State machine] A system described as a fixed set of states plus the events
+    that move between them.
+\end{description}
+
+\end{document}
